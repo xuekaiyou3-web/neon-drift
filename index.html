@@ -175,7 +175,7 @@ select {
 }
 #count-caption { color: #bedde9; letter-spacing: .45em; font-size: 13px; padding-left: .45em; margin-top: 14px; }
 #toast {
-  position: fixed; z-index: 40; top: 18%; left: 50%; transform: translateX(-50%);
+  position: fixed; z-index: 65; top: 18%; left: 50%; transform: translateX(-50%);
   max-width: calc(100% - 30px); white-space: nowrap; pointer-events: none;
   padding: 11px 18px; border-radius: 8px; border: 1px solid #477c91;
   background: #0a2130e8; font-size: 12px; color: #dbfaff;
@@ -349,8 +349,42 @@ body.touch-device #drift-banner { bottom: 165px; }
               <option value="1.12">极限</option>
             </select>
           </label>
+          <label>车辆选择
+            <select id="car-select">
+              <option value="neon" selected>霓虹 GT · 均衡</option>
+              <option value="viper">猎风 V12 · 极速</option>
+              <option value="glider">滑翔者 · 漂移</option>
+              <option value="bastion">堡垒 · 重装</option>
+            </select>
+          </label>
+          <label>车身涂装
+            <select id="paint-select">
+              <option value="#9beaff" selected>霓虹青</option>
+              <option value="#ff5a5f">熔岩红</option>
+              <option value="#ffe45e">柠檬黄</option>
+              <option value="#b18cff">紫罗兰</option>
+              <option value="#74f0b0">薄荷绿</option>
+              <option value="#f5f7ff">珍珠白</option>
+            </select>
+          </label>
+          <label>天气
+            <select id="weather-select">
+              <option value="clear" selected>晴夜</option>
+              <option value="rain">雨夜</option>
+              <option value="fog">浓雾</option>
+            </select>
+          </label>
+          <label>幽灵车
+            <select id="ghost-select">
+              <option value="on" selected>显示最佳圈幽灵</option>
+              <option value="off">关闭</option>
+            </select>
+          </label>
         </div>
         <p id="difficulty-note" class="difficulty-note">街头：对手会寻找超车空间，速度与追赶能力均衡。</p>
+        <p id="weather-note" class="difficulty-note">晴夜：标准抓地与能见度，车辆性能保持原设定。</p>
+        <p id="ghost-note" class="difficulty-note">本赛道暂无幽灵，跑出完整一圈后自动生成</p>
+        <p id="car-note" class="difficulty-note"></p>
       </section>
       <section>
         <p class="section-label">驾驶操作</p>
@@ -481,7 +515,9 @@ body.touch-device #drift-banner { bottom: 165px; }
   const ui = {
     world: byId("world"), menu: byId("menu-screen"), start: byId("start-button"),
     laps: byId("lap-select"), track: byId("track-select"), difficulty: byId("difficulty-select"),
+    car: byId("car-select"), paint: byId("paint-select"), weather: byId("weather-select"), weatherNote: byId("weather-note"), carNote: byId("car-note"),
     mode: byId("mode-select"),
+    ghost: byId("ghost-select"), ghostNote: byId("ghost-note"),
     difficultyNote: byId("difficulty-note"), menuRecord: byId("menu-record"),
     trackDescription: byId("track-description"), hud: byId("hud"),
     lap: byId("lap-number"), total: byId("lap-total"), position: byId("position-number"),
@@ -524,6 +560,15 @@ body.touch-device #drift-banner { bottom: 165px; }
         started: game.started,
         track: currentTrackId,
         trackName: TRACKS[currentTrackId].name,
+        car: currentCarId,
+        paint: currentPaint,
+        weather: currentWeatherId,
+        ghost: !!(ghostCar && ghostCar.visible),
+        ghostTime: ghostData ? ghostData.time : null,
+        ghostPoints: ghostData ? ghostData.points.length : 0,
+        ghostRecording: ghostRecording.length,
+        gripFactor: WEATHERS[currentWeatherId].gripFactor,
+        fogDensity: WEATHERS[currentWeatherId].fogDensity,
         speedKmh: player ? Math.round(player.speed * 36) / 10 : 0,
         lap: player ? Math.min(game.totalLaps, player.laps + 1) : 1,
         totalLaps: game.totalLaps,
@@ -691,7 +736,39 @@ body.touch-device #drift-banner { bottom: 165px; }
     midnight: { name: "午夜环线", detail: "霓虹都市环线" },
     harbor: { name: "港口极速线", detail: "港区滨海高速线" }
   };
+  const WEATHERS = {
+    clear: {
+      name: "晴夜", gripFactor: 1, brakeFactor: 1, aiFactor: 1,
+      fogDensity: 0.00165, background: 0x060a15, rain: false,
+      note: "晴夜：标准抓地与能见度，车辆性能保持原设定。"
+    },
+    rain: {
+      name: "雨夜", gripFactor: 0.72, brakeFactor: 0.85, aiFactor: 0.92,
+      fogDensity: 0.0026, background: 0x0a1220, rain: true,
+      note: "雨夜：抓地下降，刹车距离变长，能见度降低。"
+    },
+    fog: {
+      name: "浓雾", gripFactor: 0.92, brakeFactor: 0.96, aiFactor: 0.95,
+      fogDensity: 0.0052, background: 0x111a28, rain: false,
+      note: "浓雾：抓地略降，能见度明显降低，请提前判断弯道。"
+    }
+  };
   const TRACK_STORAGE_KEY = "neon-drift-track-v2";
+  const CAR_STORAGE_KEY = "neon-drift-car-v4";
+  const PAINT_STORAGE_KEY = "neon-drift-paint-v4";
+  const WEATHER_STORAGE_KEY = "neon-drift-weather-v5";
+  const GHOST_STORAGE_PREFIX = "neon-drift-ghost-v6-";
+  const GHOST_TOGGLE_KEY = "neon-drift-ghost-toggle-v6";
+  const CAR_SPECS = {
+    neon: { name: "霓虹 GT · 均衡", desc: "均衡设定，适合稳定连跑。", accel: 31, brake: 59, topSpeed: 63, boostTopSpeed: 86, grip: 8.8, driftGrip: 1.65, yawRate: .072, nitroGain: 1, offroad: 1 },
+    viper: { name: "猎风 V12 · 极速", desc: "极速与加速突出，弯道需要更早控制。", accel: 36, brake: 59, topSpeed: 69, boostTopSpeed: 92, grip: 7.2, driftGrip: 1.65, yawRate: .066, nitroGain: .88, offroad: 1 },
+    glider: { name: "滑翔者 · 漂移", desc: "转向灵敏、漂移充能更快，极速稍低。", accel: 31, brake: 59, topSpeed: 60, boostTopSpeed: 82, grip: 6.4, driftGrip: 1.25, yawRate: .082, nitroGain: 1.5, offroad: 1 },
+    bastion: { name: "堡垒 · 重装", desc: "抓地与刹车强劲，路肩减速惩罚更轻。", accel: 26, brake: 68, topSpeed: 59, boostTopSpeed: 80, grip: 10.2, driftGrip: 1.65, yawRate: .072, nitroGain: 1, offroad: .62 }
+  };
+  const PAINTS = {
+    "#9beaff": "霓虹青", "#ff5a5f": "熔岩红", "#ffe45e": "柠檬黄",
+    "#b18cff": "紫罗兰", "#74f0b0": "薄荷绿", "#f5f7ff": "珍珠白"
+  };
   const SAMPLE_COUNT = 960;
   const ROAD_HALF = 10.5;
   const CURB_WIDTH = 0.95;
@@ -725,6 +802,33 @@ body.touch-device #drift-banner { bottom: 165px; }
       return Object.prototype.hasOwnProperty.call(TRACKS, saved) ? saved : "midnight";
     } catch (error) { return "midnight"; }
   })();
+  let currentCarId = (function () {
+    try {
+      const saved = localStorage.getItem(CAR_STORAGE_KEY);
+      return Object.prototype.hasOwnProperty.call(CAR_SPECS, saved) ? saved : "neon";
+    } catch (error) { return "neon"; }
+  })();
+  let currentPaint = (function () {
+    try {
+      const saved = localStorage.getItem(PAINT_STORAGE_KEY);
+      return Object.prototype.hasOwnProperty.call(PAINTS, saved) ? saved : "#9beaff";
+    } catch (error) { return "#9beaff"; }
+  })();
+  let currentWeatherId = (function () {
+    try {
+      const saved = localStorage.getItem(WEATHER_STORAGE_KEY);
+      return Object.prototype.hasOwnProperty.call(WEATHERS, saved) ? saved : "clear";
+    } catch (error) { return "clear"; }
+  })();
+  let ghostData = null;
+  let ghostCar = null;
+  let ghostRecording = [];
+  let ghostNextSampleTime = 0;
+  let ghostToast = "";
+  let ghostEnabled = (function () {
+    try { return localStorage.getItem(GHOST_TOGGLE_KEY) !== "off"; }
+    catch (error) { return true; }
+  })();
   let record = loadRecord();
   let randomSeed = 18473;
   let audio = null;
@@ -733,6 +837,7 @@ body.touch-device #drift-banner { bottom: 165px; }
   let visualTime = 0;
   let smoke = null;
   let skidMesh = null;
+  let rainParticles = null;
   let skidCursor = 0;
   let skidUsed = 0;
   let smokeAccumulator = 0;
@@ -778,6 +883,103 @@ body.touch-device #drift-banner { bottom: 165px; }
   function saveRecord(value) {
     try { localStorage.setItem(RECORD_KEY_PREFIX + currentTrackId, String(value)); } catch (error) {}
   }
+  function loadGhost() {
+    try {
+      const data = JSON.parse(localStorage.getItem(GHOST_STORAGE_PREFIX + currentTrackId));
+      if (!data || !Number.isFinite(data.time) || data.time <= 0 ||
+          !Array.isArray(data.points) || data.points.length <= 10) return null;
+      let previousTime = -1;
+      for (let i = 0; i < data.points.length; i++) {
+        const point = data.points[i];
+        if (!Array.isArray(point) || point.length !== 4 ||
+            !Number.isFinite(point[0]) || !Number.isFinite(point[1]) ||
+            !Number.isFinite(point[2]) || !Number.isFinite(point[3]) ||
+            point[0] < 0 || point[0] < previousTime) return null;
+        previousTime = point[0];
+      }
+      return { time: data.time, points: data.points };
+    } catch (error) { return null; }
+  }
+
+  function updateGhostUI() {
+    ui.ghost.value = ghostEnabled ? "on" : "off";
+    ui.ghostNote.textContent = ghostData ?
+      "本赛道幽灵圈速 " + timeText(ghostData.time) + "，比赛中半透明青车即是它" :
+      "本赛道暂无幽灵，跑出完整一圈后自动生成";
+  }
+
+  function resetGhostRecording() {
+    ghostRecording = [];
+    ghostNextSampleTime = 0;
+  }
+
+  function recordGhostSample() {
+    if (game.phase !== "racing" || !player || player.finished || ghostRecording.length >= 3000) return;
+    const t = game.raceTime - player.lapStart;
+    if (t < 0 || t + 0.000001 < ghostNextSampleTime) return;
+    ghostRecording.push([
+      Math.round(t * 100) / 100,
+      Math.round(player.x * 100) / 100,
+      Math.round(player.z * 100) / 100,
+      Math.round(player.yaw * 100) / 100
+    ]);
+    ghostNextSampleTime = t + 0.1;
+  }
+
+  function settleGhostLap(actor) {
+    if (ghostRecording.length > 10 && Number.isFinite(actor.lastLap) && actor.lastLap > 0 &&
+        (!ghostData || actor.lastLap < ghostData.time)) {
+      ghostData = { time: actor.lastLap, points: ghostRecording };
+      try {
+        localStorage.setItem(GHOST_STORAGE_PREFIX + currentTrackId, JSON.stringify(ghostData));
+      } catch (error) {}
+      updateGhostUI();
+      ghostToast = "幽灵车已更新 · 最佳圈 " + timeText(actor.lastLap);
+    }
+    resetGhostRecording();
+  }
+
+  function buildGhostCar() {
+    if (ghostCar) {
+      ghostCar.removeFromParent();
+      ghostCar.userData.material.dispose();
+    }
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x5ff5ff, transparent: true, opacity: 0.32, depthWrite: false
+    });
+    ghostCar = new THREE.Group();
+    ghostCar.userData.material = material;
+    ghostCar.add(new THREE.Mesh(shared.body, material), new THREE.Mesh(shared.cabin, material));
+    addBox(ghostCar, material, 0, 1.43, -1.9, 2.6, .13, .61);
+    ghostCar.visible = false;
+    scene.add(ghostCar);
+    ghostData = loadGhost();
+    updateGhostUI();
+  }
+
+  function updateGhostPlayback() {
+    if (!ghostCar) return;
+    ghostCar.visible = false;
+    if (!ghostEnabled || !ghostData || !player ||
+        (game.phase !== "racing" && game.phase !== "countdown")) return;
+    const t = game.raceTime - player.lapStart;
+    const points = ghostData.points;
+    if (t < 0 || t > points[points.length - 1][0]) return;
+    let low = 0;
+    let high = points.length - 1;
+    while (low + 1 < high) {
+      const middle = (low + high) >>> 1;
+      if (points[middle][0] <= t) low = middle;
+      else high = middle;
+    }
+    const a = points[low];
+    const b = points[high];
+    const fraction = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 0;
+    ghostCar.position.set(lerp(a[1], b[1], fraction), .04, lerp(a[2], b[2], fraction));
+    ghostCar.rotation.y = a[3] + angleDifference(b[3], a[3]) * fraction;
+    ghostCar.visible = true;
+  }
+
   function makeCanvasTexture(width, height, paint) {
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -795,11 +997,41 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.trackDescription.innerHTML = TRACKS[currentTrackId].detail + " " + (trackLength / 1000).toFixed(2) + " 公里<br>五位对手 · 实时名次";
   }
 
+  function updateCarUI() {
+    const car = CAR_SPECS[currentCarId];
+    ui.car.value = currentCarId;
+    ui.paint.value = currentPaint;
+    ui.carNote.textContent = car.desc + " 极速 " + car.topSpeed + " · 加速 " + car.accel + " · 抓地 " + car.grip.toFixed(1);
+  }
+
+  function updateWeatherUI() {
+    const weather = WEATHERS[currentWeatherId];
+    ui.weather.value = currentWeatherId;
+    ui.weatherNote.textContent = weather.note;
+  }
+
+  function applyWeather() {
+    const weather = WEATHERS[currentWeatherId];
+    if (!weather) return;
+    updateWeatherUI();
+    if (!scene) return;
+    scene.background = new THREE.Color(weather.background);
+    scene.fog = new THREE.FogExp2(weather.background, weather.fogDensity);
+    if (rainParticles) rainParticles.visible = weather.rain;
+  }
+
+  function applyPlayerPaint() {
+    if (!player || !player.model || !player.model.paint) return;
+    player.model.paint.color.set(currentPaint);
+    player.model.paint.emissive.set(currentPaint);
+  }
+
   function rebuildTrackScene() {
     if (game.phase !== "menu") return;
     clearControls();
     randomSeed = currentTrackId === "harbor" ? 78291 : 18473;
     scene.clear();
+    rainParticles = null;
     scene.background = new THREE.Color(0x060a15);
     scene.fog = new THREE.FogExp2(0x060a15, 0.00165);
     scene.add(new THREE.AmbientLight(0x9db9ee, 1.65));
@@ -826,6 +1058,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     buildTrackSigns();
     buildEffects();
     buildRacers();
+    buildGhostCar();
 
     game.started = false;
     game.raceTime = 0;
@@ -839,6 +1072,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     fitMinimap();
     updateCamera(1, true);
     updateHUD();
+    applyWeather();
   }
 
   function initialize() {
@@ -872,6 +1106,9 @@ body.touch-device #drift-banner { bottom: 165px; }
     buildTrackSigns();
     buildEffects();
     buildRacers();
+    buildGhostCar();
+    updateCarUI();
+    applyPlayerPaint();
     resetGrid();
     attachEvents();
     fitScreen();
@@ -883,6 +1120,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.start.textContent = "启动引擎 · 开始比赛";
     updateCamera(1, true);
     updateHUD();
+    applyWeather();
     lastFrameTime = performance.now();
     requestAnimationFrame(frame);
   }
@@ -1508,13 +1746,13 @@ body.touch-device #drift-banner { bottom: 165px; }
       root.add(headPatch);
     }
     scene.add(root);
-    return { root: root, visual: visual, wheels: wheels, flame: flameGroup, tailMaterial: tailMaterial };
+    return { root: root, visual: visual, wheels: wheels, flame: flameGroup, tailMaterial: tailMaterial, paint: paint, accent: accent };
   }
 
   function buildRacers() {
     player = {
       id: 5, kind: "player", name: "你 · 霓虹车手", color: "#a6fbff",
-      model: buildCar(0x9beaff, true), nitro: 100, speed: 0, laps: 0, bestLap: Infinity
+      model: buildCar(currentPaint, true), nitro: 100, speed: 0, laps: 0, bestLap: Infinity
     };
     for (let i = 0; i < 5; i++) {
       rivals.push({
@@ -1568,6 +1806,9 @@ body.touch-device #drift-banner { bottom: 165px; }
   }
 
   function resetGrid() {
+    resetGhostRecording();
+    ghostToast = "";
+    if (ghostCar) ghostCar.visible = false;
     for (let i = 0; i < rivals.length; i++) {
       resetActor(rivals[i], -9 - Math.floor(i / 2) * 8, i % 2 ? 3.3 : -3.3);
     }
@@ -1651,6 +1892,49 @@ body.touch-device #drift-banner { bottom: 165px; }
     skidMesh.frustumCulled = false;
     skidMesh.count = 0;
     scene.add(skidMesh);
+    buildRain();
+  }
+
+  function buildRain() {
+    const count = isTouch ? 450 : 900;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const j = i * 3;
+      positions[j] = (Math.random() - .5) * 70;
+      positions[j + 1] = Math.random() * 35;
+      positions[j + 2] = (Math.random() - .5) * 70;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+    const material = new THREE.PointsMaterial({
+      color: 0xb8eaff, size: .22, transparent: true, opacity: .42,
+      blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+    });
+    rainParticles = new THREE.Points(geometry, material);
+    rainParticles.frustumCulled = false;
+    rainParticles.visible = false;
+    rainParticles.userData.count = count;
+    scene.add(rainParticles);
+  }
+
+  function updateRain(dt) {
+    if (!rainParticles || !rainParticles.visible || !camera || dt <= 0) return;
+    rainParticles.position.set(camera.position.x, 0, camera.position.z);
+    const attribute = rainParticles.geometry.attributes.position;
+    const positions = attribute.array;
+    const count = rainParticles.userData.count;
+    for (let i = 0; i < count; i++) {
+      const j = i * 3;
+      positions[j] += 3.2 * dt;
+      positions[j + 1] -= 38 * dt;
+      positions[j + 2] += 1.1 * dt;
+      if (positions[j + 1] <= 0 || Math.abs(positions[j]) > 35 || Math.abs(positions[j + 2]) > 35) {
+        positions[j] = (Math.random() - .5) * 70;
+        positions[j + 1] = 32 + Math.random() * 3;
+        positions[j + 2] = (Math.random() - .5) * 70;
+      }
+    }
+    attribute.needsUpdate = true;
   }
 
   function emitSmoke(x, z) {
@@ -1780,6 +2064,8 @@ body.touch-device #drift-banner { bottom: 165px; }
     game.newRecord = false;
     game.toastTime = 0;
     ui.toast.hidden = true;
+    if (currentWeatherId === "rain") showToast("雨夜 · 路面湿滑，抓地下降");
+    else if (currentWeatherId === "fog") showToast("浓雾 · 能见度低，注意弯道");
     resetGrid();
     resetRaceDrift();
     watchDriftHits();
@@ -1806,6 +2092,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     fitMinimap();
     updateCamera(1, true);
     updateHUD();
+    updateGhostPlayback();
     playTone(520, .12, .13, 0);
   }
 
@@ -1886,6 +2173,7 @@ body.touch-device #drift-banner { bottom: 165px; }
   }
 
   function updatePlayerPhysics(dt) {
+    const car = CAR_SPECS[currentCarId];
     const throttle = actionHeld("throttle");
     const brake = actionHeld("brake");
     const steerInput = (actionHeld("right") ? 1 : 0) - (actionHeld("left") ? 1 : 0);
@@ -1905,7 +2193,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     player.throttle = throttle || boost;
     player.boosting = boost;
 
-    const targetYawRate = player.steer * oldLongitudinal * .072 /
+    const targetYawRate = player.steer * oldLongitudinal * car.yawRate /
       (1 + absoluteSpeed * .05) * (handbrake ? 1.55 : 1) * (player.offroad ? .78 : 1);
     player.yawRate = damp(player.yawRate, targetYawRate, handbrake ? 6 : 11, dt);
     player.yaw += player.yawRate * dt;
@@ -1918,31 +2206,32 @@ body.touch-device #drift-banner { bottom: 165px; }
     let sideSpeed = player.vx * rx + player.vz * rz;
 
     let acceleration = 0;
-    if (player.throttle) acceleration += forwardSpeed < -1 ? 48 : 31;
-    if (brake) acceleration -= forwardSpeed > 1 ? 59 : 19;
+    if (player.throttle) acceleration += forwardSpeed < -1 ? 48 : car.accel;
+    if (brake) acceleration -= (forwardSpeed > 1 ? car.brake : 19) * WEATHERS[currentWeatherId].brakeFactor;
     if (boost) {
       acceleration += 43;
       player.nitro = Math.max(0, player.nitro - 25 * dt);
     }
-    if (player.offroad) acceleration *= .62;
+    if (player.offroad) acceleration *= 1 - (1 - .62) * car.offroad;
     forwardSpeed += acceleration * dt;
 
     const drag = .12 + Math.abs(forwardSpeed) * .0026 +
-      (handbrake ? .07 : 0) + (player.offroad ? .95 : 0);
+      (handbrake ? .07 : 0) + (player.offroad ? .95 * car.offroad : 0);
     forwardSpeed *= Math.exp(-drag * dt);
     if (!player.throttle && !brake && Math.abs(forwardSpeed) < .18) forwardSpeed = 0;
-    const maxSpeed = boost ? 86 : 63;
+    const maxSpeed = boost ? car.boostTopSpeed : car.topSpeed;
     if (forwardSpeed > maxSpeed) forwardSpeed = damp(forwardSpeed, maxSpeed, boost ? 12 : 2.7, dt);
-    forwardSpeed = clamp(forwardSpeed, -18, 88);
+    forwardSpeed = clamp(forwardSpeed, -18, Math.max(88, car.boostTopSpeed + 2));
 
-    const grip = (handbrake ? 1.65 : 8.8) * (player.offroad ? .65 : 1);
+    const grip = (handbrake ? car.driftGrip : car.grip) * (player.offroad ? .65 : 1) * WEATHERS[currentWeatherId].gripFactor;
     sideSpeed *= Math.exp(-grip * dt);
     player.vx = fx * forwardSpeed + rx * sideSpeed;
     player.vz = fz * forwardSpeed + rz * sideSpeed;
     const totalSpeed = Math.hypot(player.vx, player.vz);
-    if (totalSpeed > 90) {
-      player.vx *= 90 / totalSpeed;
-      player.vz *= 90 / totalSpeed;
+    const speedLimit = Math.max(90, car.boostTopSpeed + 4);
+    if (totalSpeed > speedLimit) {
+      player.vx *= speedLimit / totalSpeed;
+      player.vz *= speedLimit / totalSpeed;
     }
     player.x += player.vx * dt;
     player.z += player.vz * dt;
@@ -1951,10 +2240,10 @@ body.touch-device #drift-banner { bottom: 165px; }
     player.drifting = handbrake && Math.abs(sideSpeed) > 2.1 && totalSpeed > 12;
     if (player.drifting) {
       player.driftTime += dt;
-      if (!boost) player.nitro = Math.min(100, player.nitro + dt * (10 + Math.min(12, Math.abs(sideSpeed) * .7)));
+      if (!boost) player.nitro = Math.min(100, player.nitro + dt * (10 + Math.min(12, Math.abs(sideSpeed) * .7)) * car.nitroGain);
     } else {
       player.driftTime = 0;
-      if (!boost && totalSpeed > 6) player.nitro = Math.min(100, player.nitro + dt * 2.8);
+      if (!boost && totalSpeed > 6) player.nitro = Math.min(100, player.nitro + dt * 2.8 * car.nitroGain);
     }
     updateDriftScoring(sideSpeed, dt);
   }
@@ -1977,10 +2266,11 @@ body.touch-device #drift-banner { bottom: 165px; }
       { topSpeed: 1, cornerSpeed: 1, acceleration: 23, braking: 44, rubberband: .36, catchMin: .91, catchMax: 1.115, laneChange: 2, steering: 10 };
     const playerGap = (player.route - actor.route) / trackLength;
     const catchup = clamp(1 + playerGap * tuning.rubberband, tuning.catchMin, tuning.catchMax);
+    // 天气同时影响 AI 的弯速与极速，晴夜倍率为 1。
     let targetSpeed = Math.min(
       actor.baseSpeed * tuning.topSpeed * actor.skill,
       Math.sqrt(26 * tuning.cornerSpeed * actor.skill / Math.max(.002, curvature))
-    ) * catchup;
+    ) * catchup * WEATHERS[currentWeatherId].aiFactor;
     let targetLane = actor.baseLane + Math.sin(actor.route / 74 + actor.personality) * .75;
 
     for (const other of racers) {
@@ -2109,6 +2399,7 @@ body.touch-device #drift-banner { bottom: 165px; }
             saveRecord(record);
             game.newRecord = true;
           }
+          settleGhostLap(actor);
           playLapSound();
           if (actor.laps < game.totalLaps) {
             const prefix = actor.laps === game.totalLaps - 1 ? "最后一圈" : "第 " + (actor.laps + 1) + " 圈";
@@ -2550,6 +2841,13 @@ body.touch-device #drift-banner { bottom: 165px; }
   }
 
   function attachEvents() {
+    ui.ghost.addEventListener("change", function () {
+      ghostEnabled = ui.ghost.value === "on";
+      try { localStorage.setItem(GHOST_TOGGLE_KEY, ghostEnabled ? "on" : "off"); } catch (error) {}
+      updateGhostUI();
+      if (!ghostEnabled && ghostCar) ghostCar.visible = false;
+      if (game.phase !== "paused") updateGhostPlayback();
+    });
     ui.mode.addEventListener("change", function () {
       if (game.phase !== "menu") {
         ui.mode.value = game.mode;
@@ -2578,6 +2876,34 @@ body.touch-device #drift-banner { bottom: 165px; }
       currentTrackId = ui.track.value;
       try { localStorage.setItem(TRACK_STORAGE_KEY, currentTrackId); } catch (error) {}
       rebuildTrackScene();
+    });
+    ui.weather.addEventListener("change", function () {
+      if (game.phase !== "menu" || !Object.prototype.hasOwnProperty.call(WEATHERS, ui.weather.value)) {
+        updateWeatherUI();
+        return;
+      }
+      currentWeatherId = ui.weather.value;
+      try { localStorage.setItem(WEATHER_STORAGE_KEY, currentWeatherId); } catch (error) {}
+      applyWeather();
+    });
+    ui.car.addEventListener("change", function () {
+      if (game.phase !== "menu" || !Object.prototype.hasOwnProperty.call(CAR_SPECS, ui.car.value)) {
+        updateCarUI();
+        return;
+      }
+      currentCarId = ui.car.value;
+      try { localStorage.setItem(CAR_STORAGE_KEY, currentCarId); } catch (error) {}
+      updateCarUI();
+    });
+    ui.paint.addEventListener("change", function () {
+      if (game.phase !== "menu" || !Object.prototype.hasOwnProperty.call(PAINTS, ui.paint.value)) {
+        updateCarUI();
+        return;
+      }
+      currentPaint = ui.paint.value;
+      try { localStorage.setItem(PAINT_STORAGE_KEY, currentPaint); } catch (error) {}
+      updateCarUI();
+      applyPlayerPaint();
     });
     ui.resume.addEventListener("click", togglePause);
     ui.pauseButton.addEventListener("click", togglePause);
@@ -2712,6 +3038,15 @@ body.touch-device #drift-banner { bottom: 165px; }
     if (game.phase === "countdown") updateCountdown(dt);
     else if (game.phase === "racing") updateRace(dt);
 
+    if (!paused) {
+      recordGhostSample();
+      updateGhostPlayback();
+      if (ghostToast) {
+        showToast(ghostToast);
+        ghostToast = "";
+      }
+    }
+
     if (game.phase === "racing" && game.goTime > 0) {
       game.goTime = Math.max(0, game.goTime - dt);
       if (game.goTime === 0) ui.countdown.hidden = true;
@@ -2731,6 +3066,7 @@ body.touch-device #drift-banner { bottom: 165px; }
       sprite.scale.set(size, size, 1);
     }
     if (!paused) updateCamera(dt, false);
+    updateRain(paused ? 0 : dt);
     updateAudio();
     uiAccumulator += dt;
     if (uiAccumulator >= .05) {
