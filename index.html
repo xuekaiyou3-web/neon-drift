@@ -27,6 +27,13 @@ button, select { font: inherit; }
 button { cursor: pointer; color: inherit; }
 button:focus-visible, select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
 button:disabled { cursor: wait; opacity: .5; }
+#loading-status { margin: 0 0 14px; }
+#loading-text { font-size: 12px; color: var(--cyan); letter-spacing: .08em; margin: 0 0 8px; }
+.loading-track { height: 6px; border-radius: 3px; background: rgba(115,214,255,.14); overflow: hidden; }
+#achievement-note { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 0 0 14px; }
+#achievement-note strong { color: var(--yellow); }
+#achievement-unlocked { margin: 0 0 14px; font-size: 13px; line-height: 1.8; color: var(--yellow); }
+#loading-bar { height: 100%; width: 0%; border-radius: 3px; background: linear-gradient(90deg, var(--cyan), var(--pink)); transition: width .18s ease; }
 [hidden] { display: none !important; }
 #world { position: fixed; inset: 0; }
 #world > canvas { display: block; width: 100%; height: 100%; }
@@ -340,6 +347,7 @@ body.touch-device #drift-banner { bottom: 165px; }
             <select id="track-select">
               <option value="midnight">午夜环线</option>
               <option value="harbor">港口极速线</option>
+              <option value="canyon">峡谷霓虹线</option>
             </select>
           </label>
           <label>对手难度
@@ -404,6 +412,11 @@ body.touch-device #drift-banner { bottom: 165px; }
           必须依序通过全部检查点；逆行或回正车辆不会增加圈数。触摸设备提供屏幕驾驶按钮。
         </p>
       </section>
+    </div>
+    <p id="achievement-note">成就 <strong>0/9</strong></p>
+    <div id="loading-status" role="status" aria-live="polite">
+      <p id="loading-text">正在构建赛道…</p>
+      <div class="loading-track"><div id="loading-bar"></div></div>
     </div>
     <div class="menu-footer">
       <button id="start-button" class="primary" disabled>正在构建霓虹街区…</button>
@@ -486,6 +499,7 @@ body.touch-device #drift-banner { bottom: 165px; }
       <div class="result-stat"><span>最高连招</span><strong id="result-best-combo">x1</strong></div>
     </div>
     <p id="record-message"></p>
+    <div id="achievement-unlocked" hidden></div>
     <div id="leaderboard" class="leaderboard"></div>
     <div id="championship-results" hidden>
       <p id="championship-round" class="section-label"></p>
@@ -538,7 +552,9 @@ body.touch-device #drift-banner { bottom: 165px; }
     champResults: byId("championship-results"), champRound: byId("championship-round"),
     champChampion: byId("championship-champion"), champBoard: byId("championship-leaderboard"),
     again: byId("again-button"), resultMenu: byId("result-menu-button"),
-    error: byId("error-screen"), errorMessage: byId("error-message")
+    error: byId("error-screen"), errorMessage: byId("error-message"),
+    loading: byId("loading-status"), loadingText: byId("loading-text"), loadingBar: byId("loading-bar"),
+    achievementNote: byId("achievement-note"), achievementUnlocked: byId("achievement-unlocked")
   };
 
   const game = {
@@ -553,6 +569,13 @@ body.touch-device #drift-banner { bottom: 165px; }
   let player = null;
   const rivals = [];
   let racers = [];
+
+  let sceneReady = false;
+  let buildToken = 0;
+  let loadingStep = 0;
+  let loadingTotal = 10;
+  let menuInteractiveMs = null;
+  let frameStarted = false;
 
   window.__drift = {
     state: function () {
@@ -584,12 +607,96 @@ body.touch-device #drift-banner { bottom: 165px; }
         champRound: game.champRound,
         champPoints: game.champPoints,
         aiCount: rivals.length,
-        finished: !!(player && player.finished)
+        finished: !!(player && player.finished),
+        sceneReady: sceneReady,
+        loadingStep: loadingStep,
+        loadingTotal: loadingTotal,
+        menuInteractiveMs: menuInteractiveMs,
+        trackLengthKm: Math.round(trackLength) / 1000,
+        achievements: Object.keys(achievementData.unlocked).length,
+        achievementIds: Object.keys(achievementData.unlocked),
+        newAchievements: lastUnlockedAchievements.slice()
       };
     }
   };
 
   let driftWatchedPlayer = null;
+
+  const ACHIEVEMENTS = [
+    { id: "debut", name: "初登赛场", desc: "完成任意一场比赛" },
+    { id: "podium", name: "领奖台", desc: "以第 3 名或更好完赛" },
+    { id: "winner", name: "单站冠军", desc: "以第 1 名完赛" },
+    { id: "drift500", name: "漂移新星", desc: "单场漂移总分达到 500" },
+    { id: "combo3", name: "连招高手", desc: "单场最高漂移连招达到 x3" },
+    { id: "rain-finish", name: "雨夜行者", desc: "在雨夜天气完赛" },
+    { id: "fog-finish", name: "雾中猎手", desc: "在浓雾天气完赛" },
+    { id: "all-tracks", name: "三线巡礼", desc: "在三条赛道各完赛一次" },
+    { id: "champion", name: "锦标赛总冠军", desc: "赢下 3 站锦标赛总冠军" }
+  ];
+  const ACHIEVEMENT_KEY = "neon-drift-achievements-v9";
+  let achievementData = (function () {
+    try {
+      const data = JSON.parse(localStorage.getItem(ACHIEVEMENT_KEY));
+      if (data && data.unlocked && typeof data.unlocked === "object" &&
+          data.tracks && typeof data.tracks === "object") return data;
+    } catch (error) {}
+    return { unlocked: {}, tracks: {} };
+  })();
+  let lastUnlockedAchievements = [];
+
+  function saveAchievements() {
+    try { localStorage.setItem(ACHIEVEMENT_KEY, JSON.stringify(achievementData)); } catch (error) {}
+  }
+
+  function updateAchievementUI() {
+    if (!ui.achievementNote) return;
+    const unlocked = ACHIEVEMENTS.filter(function (a) { return achievementData.unlocked[a.id]; });
+    ui.achievementNote.innerHTML = "成就 <strong>" + unlocked.length + "/" + ACHIEVEMENTS.length + "</strong>" +
+      (unlocked.length ? " · 已解锁：" + unlocked.map(function (a) { return a.name; }).join("、") :
+        " · 完赛、漂移、雨雾与锦标赛都有成就等你解锁");
+  }
+
+  function checkAchievements() {
+    achievementData.tracks[currentTrackId] = true;
+    const champWon = game.mode === "championship" && game.champRound === 3 &&
+      game.champStandings.length > 0 &&
+      game.champStandings.slice().sort(function (a, b) {
+        return b.points - a.points || b.wins - a.wins || a.placeTotal - b.placeTotal || a.id - b.id;
+      })[0].id === 0;
+    const earned = {
+      "debut": true,
+      "podium": game.position <= 3,
+      "winner": game.position === 1,
+      "drift500": game.driftScore >= 500,
+      "combo3": game.bestCombo >= 3,
+      "rain-finish": currentWeatherId === "rain",
+      "fog-finish": currentWeatherId === "fog",
+      "all-tracks": !!(achievementData.tracks.midnight && achievementData.tracks.harbor && achievementData.tracks.canyon),
+      "champion": champWon
+    };
+    lastUnlockedAchievements = [];
+    for (const achievement of ACHIEVEMENTS) {
+      if (earned[achievement.id] && !achievementData.unlocked[achievement.id]) {
+        achievementData.unlocked[achievement.id] = Date.now();
+        lastUnlockedAchievements.push(achievement.id);
+      }
+    }
+    saveAchievements();
+    updateAchievementUI();
+    if (ui.achievementUnlocked) {
+      if (lastUnlockedAchievements.length) {
+        ui.achievementUnlocked.hidden = false;
+        ui.achievementUnlocked.textContent = "成就解锁：" + lastUnlockedAchievements.map(function (id) {
+          const found = ACHIEVEMENTS.find(function (a) { return a.id === id; });
+          return found ? found.name + "（" + found.desc + "）" : id;
+        }).join(" · ");
+      } else {
+        ui.achievementUnlocked.hidden = true;
+        ui.achievementUnlocked.textContent = "";
+      }
+    }
+    return lastUnlockedAchievements;
+  }
 
   function resetChampionship() {
     game.champRound = 0;
@@ -734,7 +841,8 @@ body.touch-device #drift-banner { bottom: 165px; }
   const TAU = Math.PI * 2;
   const TRACKS = {
     midnight: { name: "午夜环线", detail: "霓虹都市环线" },
-    harbor: { name: "港口极速线", detail: "港区滨海高速线" }
+    harbor: { name: "港口极速线", detail: "港区滨海高速线" },
+    canyon: { name: "峡谷霓虹线", detail: "岩壁峡谷高速线" }
   };
   const WEATHERS = {
     clear: {
@@ -1026,19 +1134,44 @@ body.touch-device #drift-banner { bottom: 165px; }
     player.model.paint.emissive.set(currentPaint);
   }
 
-  function rebuildTrackScene() {
-    if (game.phase !== "menu") return;
+  function nextFrame() {
+    // Yield to the event loop so the menu can paint / accept input between
+    // build steps without waiting for a (possibly slow) rendered frame.
+    return new Promise(function (resolve) { setTimeout(resolve, 0); });
+  }
+
+  function setLoading(step, total, label) {
+    loadingStep = step;
+    loadingTotal = total;
+    if (ui.loading) ui.loading.hidden = false;
+    if (ui.loadingText) ui.loadingText.textContent =
+      "正在构建赛道… 第 " + Math.min(step + 1, total) + "/" + total + " 步 · " + label;
+    if (ui.loadingBar) ui.loadingBar.style.width = Math.round(step / total * 100) + "%";
+    ui.start.disabled = true;
+    ui.start.textContent = "正在构建霓虹街区…";
+  }
+
+  function finishLoading() {
+    loadingStep = loadingTotal;
+    if (ui.loadingBar) ui.loadingBar.style.width = "100%";
+    if (ui.loading) ui.loading.hidden = true;
+    sceneReady = true;
+    ui.start.disabled = false;
+    ui.start.textContent = "启动引擎 · 开始比赛";
+  }
+
+  function resetSceneContents() {
     clearControls();
-    randomSeed = currentTrackId === "harbor" ? 78291 : 18473;
+    randomSeed = currentTrackId === "harbor" ? 78291 : currentTrackId === "canyon" ? 45127 : 18473;
     scene.clear();
     rainParticles = null;
+    ghostCar = null;
     scene.background = new THREE.Color(0x060a15);
     scene.fog = new THREE.FogExp2(0x060a15, 0.00165);
     scene.add(new THREE.AmbientLight(0x9db9ee, 1.65));
     const moon = new THREE.DirectionalLight(0xc4d8ff, 2.1);
     moon.position.set(-150, 260, 90);
     scene.add(moon);
-
     rivals.length = 0;
     startLamps.length = 0;
     lampSprites.length = 0;
@@ -1048,23 +1181,36 @@ body.touch-device #drift-banner { bottom: 165px; }
     skidMesh = null;
     mapCache = null;
     mapLayout = null;
+  }
 
-    buildTrackData();
-    buildSharedAssets();
-    buildGroundAndCity();
-    buildRoad();
-    buildBarriersAndLights();
-    buildStartGate();
-    buildTrackSigns();
-    buildEffects();
-    buildRacers();
-    buildGhostCar();
-
+  async function buildSceneAsync(token) {
+    const steps = [
+      ["赛道数据", buildTrackData],
+      ["共享资产", buildSharedAssets],
+      ["街区建筑", buildGroundAndCity],
+      ["路面", buildRoad],
+      ["护栏与灯光", buildBarriersAndLights],
+      ["发车门", buildStartGate],
+      ["赛道标牌", buildTrackSigns],
+      ["特效", buildEffects],
+      ["赛车", buildRacers],
+      ["幽灵车", buildGhostCar]
+    ];
+    for (let i = 0; i < steps.length; i++) {
+      if (token !== buildToken) return false;
+      setLoading(i, steps.length, steps[i][0]);
+      await nextFrame();
+      if (token !== buildToken) return false;
+      steps[i][1]();
+    }
+    if (token !== buildToken) return false;
     game.started = false;
     game.raceTime = 0;
     game.goTime = 0;
     game.cameraMode = 0;
     game.position = 6;
+    updateCarUI();
+    applyPlayerPaint();
     resetGrid();
     record = loadRecord();
     updateTrackUI();
@@ -1073,6 +1219,22 @@ body.touch-device #drift-banner { bottom: 165px; }
     updateCamera(1, true);
     updateHUD();
     applyWeather();
+    updateGhostUI();
+    finishLoading();
+    return true;
+  }
+
+  function rebuildTrackScene() {
+    if (game.phase !== "menu") return Promise.resolve(false);
+    const token = ++buildToken;
+    sceneReady = false;
+    resetSceneContents();
+    return buildSceneAsync(token).catch(function (error) {
+      if (token === buildToken) {
+        showError("无法构建赛道。请确认浏览器支持 WebGL 并已启用硬件加速，然后重新加载页面。");
+      }
+      return false;
+    });
   }
 
   function initialize() {
@@ -1091,42 +1253,54 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.world.appendChild(renderer.domElement);
 
     camera = new THREE.PerspectiveCamera(64, 1, 0.12, 1600);
+    camera.position.set(0, 60, 120);
+    camera.lookAt(0, 0, 0);
     scene.add(new THREE.AmbientLight(0x9db9ee, 1.65));
     const moon = new THREE.DirectionalLight(0xc4d8ff, 2.1);
     moon.position.set(-150, 260, 90);
     scene.add(moon);
 
-    randomSeed = currentTrackId === "harbor" ? 78291 : 18473;
-    buildTrackData();
-    buildSharedAssets();
-    buildGroundAndCity();
-    buildRoad();
-    buildBarriersAndLights();
-    buildStartGate();
-    buildTrackSigns();
-    buildEffects();
-    buildRacers();
-    buildGhostCar();
-    updateCarUI();
-    applyPlayerPaint();
-    resetGrid();
     attachEvents();
     fitScreen();
-
     if (isTouch) document.body.classList.add("touch-device");
+    ghostData = loadGhost();
+    updateGhostUI();
+    updateAchievementUI();
+    updateCarUI();
+    updateWeatherUI();
     ui.menuRecord.textContent = timeText(record);
-    updateTrackUI();
-    ui.start.disabled = false;
-    ui.start.textContent = "启动引擎 · 开始比赛";
-    updateCamera(1, true);
-    updateHUD();
-    applyWeather();
+    ui.trackDescription.innerHTML = TRACKS[currentTrackId].detail + "<br>五位对手 · 实时名次";
+    ui.mapTrack.textContent = TRACKS[currentTrackId].name;
+    setLoading(0, loadingTotal, "准备");
+    menuInteractiveMs = Math.round(performance.now());
     lastFrameTime = performance.now();
-    requestAnimationFrame(frame);
+    if (!frameStarted) {
+      frameStarted = true;
+      requestAnimationFrame(frame);
+    }
+    const token = ++buildToken;
+    // Let the menu paint and accept input before heavy scene construction.
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        if (token !== buildToken) return;
+        resetSceneContents();
+        buildSceneAsync(token).catch(function () {
+          if (token === buildToken) {
+            showError("无法初始化三维赛道。请确认浏览器支持 WebGL 并已启用硬件加速，然后重新加载页面。");
+          }
+        });
+      });
+    });
   }
 
   function buildTrackData() {
-    const coordinates = currentTrackId === "harbor" ? [
+    const coordinates = currentTrackId === "canyon" ? [
+      [-40, -240], [60, -245], [150, -215], [208, -148],
+      [192, -72], [132, -38], [158, 18], [218, 72],
+      [198, 152], [122, 208], [52, 182], [-2, 228],
+      [-92, 218], [-172, 162], [-208, 82], [-168, 22],
+      [-198, -52], [-178, -140], [-115, -202]
+    ] : currentTrackId === "harbor" ? [
       [-170, 150], [-80, 158], [20, 160], [110, 158], [172, 145],
       [202, 118], [208, 80], [194, 52], [165, 38], [128, 34],
       [105, 20], [98, -5], [112, -28], [145, -40], [178, -45],
@@ -1318,14 +1492,15 @@ body.touch-device #drift-banner { bottom: 165px; }
   }
 
   function buildGroundAndCity() {
+    const canyon = currentTrackId === "canyon";
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(1800, 1800),
-      new THREE.MeshStandardMaterial({ color: 0x07101c, roughness: 1, metalness: .1 })
+      new THREE.MeshStandardMaterial({ color: canyon ? 0x171019 : 0x07101c, roughness: 1, metalness: .1 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -.12;
     scene.add(ground);
-    const grid = new THREE.GridHelper(1500, 150, 0x103448, 0x0d2638);
+    const grid = new THREE.GridHelper(1500, 150, canyon ? 0x4a2438 : 0x103448, canyon ? 0x2c1a30 : 0x0d2638);
     grid.position.y = -.105;
     grid.material.transparent = true;
     grid.material.opacity = .75;
@@ -1627,7 +1802,11 @@ body.touch-device #drift-banner { bottom: 165px; }
   }
 
   function buildTrackSigns() {
-    const labels = ["午夜环线", "急弯 · 提前刹车", "漂移充能", "霓虹之城", "直道 · 氮气全开", "守住内线"];
+    const labels = currentTrackId === "canyon" ?
+      ["峡谷霓虹线", "发卡弯 · 提前刹车", "岩壁路段", "漂移充能", "下坡直道 · 氮气全开", "守住内线"] :
+      currentTrackId === "harbor" ?
+      ["港口极速线", "滨海弯 · 提前刹车", "漂移充能", "港区夜色", "直道 · 氮气全开", "守住内线"] :
+      ["午夜环线", "急弯 · 提前刹车", "漂移充能", "霓虹之城", "直道 · 氮气全开", "守住内线"];
     const locations = [.06, .24, .39, .57, .72, .87];
     for (let i = 0; i < labels.length; i++) {
       const p = sampleTrack(locations[i]);
@@ -2024,7 +2203,8 @@ body.touch-device #drift-banner { bottom: 165px; }
     for (const button of touchButtons) button.classList.remove("down");
   }
 
-  function beginRace() {
+  async function beginRace() {
+    if (!sceneReady) return;
     initializeAudio();
     resumeAudio();
     clearControls();
@@ -2045,12 +2225,13 @@ body.touch-device #drift-banner { bottom: 165px; }
       }
       game.totalLaps = game.champLaps;
       game.difficulty = game.champDifficulty;
-      const nextTrack = game.champRound === 2 ? "harbor" : "midnight";
+      const nextTrack = game.champRound === 2 ? "harbor" : game.champRound === 3 ? "canyon" : "midnight";
       ui.track.value = nextTrack;
       if (currentTrackId !== nextTrack) {
         game.phase = "menu";
         currentTrackId = nextTrack;
-        rebuildTrackScene();
+        const built = await rebuildTrackScene();
+        if (!built || !sceneReady) return;
       }
     } else {
       game.totalLaps = Number(ui.laps.value);
@@ -2104,7 +2285,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     game.goTime = 0;
     game.toastTime = 0;
     resetChampionship();
-    resetGrid();
+    if (sceneReady && player) resetGrid();
     resetRaceDrift();
     ui.menu.hidden = false;
     ui.hud.hidden = true;
@@ -2491,6 +2672,7 @@ body.touch-device #drift-banner { bottom: 165px; }
       ui.leaderboard.appendChild(row);
     });
     updateChampionshipResults(order);
+    checkAchievements();
     ui.results.hidden = false;
     updateHUD();
     playTone(659, .17, .12, .05);
@@ -3032,6 +3214,12 @@ body.touch-device #drift-banner { bottom: 165px; }
   function frame(now) {
     const dt = clamp((now - lastFrameTime) / 1000, 0, .05);
     lastFrameTime = now;
+    if (!sceneReady) {
+      // Menu overlay covers the canvas while building; skip rendering so
+      // scene construction is not competing with software rasterisation.
+      requestAnimationFrame(frame);
+      return;
+    }
     const paused = game.phase === "paused";
     if (!paused) visualTime += dt;
 
