@@ -30,8 +30,8 @@ button:disabled { cursor: wait; opacity: .5; }
 #loading-status { margin: 0 0 14px; }
 #loading-text { font-size: 12px; color: var(--cyan); letter-spacing: .08em; margin: 0 0 8px; }
 .loading-track { height: 6px; border-radius: 3px; background: rgba(115,214,255,.14); overflow: hidden; }
-#achievement-note { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 0 0 14px; }
-#achievement-note strong { color: var(--yellow); }
+#achievement-note, #lap-board-note { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 0 0 14px; }
+#achievement-note strong, #lap-board-note strong { color: var(--yellow); }
 #achievement-unlocked { margin: 0 0 14px; font-size: 13px; line-height: 1.8; color: var(--yellow); }
 #loading-bar { height: 100%; width: 0%; border-radius: 3px; background: linear-gradient(90deg, var(--cyan), var(--pink)); transition: width .18s ease; }
 [hidden] { display: none !important; }
@@ -382,6 +382,13 @@ body.touch-device #drift-banner { bottom: 165px; }
               <option value="fog">浓雾</option>
             </select>
           </label>
+          <label>时段
+            <select id="time-select">
+              <option value="midnight" selected>午夜</option>
+              <option value="dusk">黄昏</option>
+              <option value="dawn">黎明</option>
+            </select>
+          </label>
           <label>幽灵车
             <select id="ghost-select">
               <option value="on" selected>显示最佳圈幽灵</option>
@@ -391,6 +398,7 @@ body.touch-device #drift-banner { bottom: 165px; }
         </div>
         <p id="difficulty-note" class="difficulty-note">街头：对手会寻找超车空间，速度与追赶能力均衡。</p>
         <p id="weather-note" class="difficulty-note">晴夜：标准抓地与能见度，车辆性能保持原设定。</p>
+        <p id="time-note" class="difficulty-note">午夜：霓虹与星光相伴，仅调整视觉，不影响抓地。</p>
         <p id="ghost-note" class="difficulty-note">本赛道暂无幽灵，跑出完整一圈后自动生成</p>
         <p id="car-note" class="difficulty-note"></p>
       </section>
@@ -410,10 +418,12 @@ body.touch-device #drift-banner { bottom: 165px; }
         <p class="menu-tip">
           按住方向键与空格可持续漂移。氮气需要车辆向前行驶，漂移和正常巡航都会补充氮气。
           必须依序通过全部检查点；逆行或回正车辆不会增加圈数。触摸设备提供屏幕驾驶按钮。
+          赛道上有 4 座青色氮气补给门，穿过可补充氮气，每圈刷新。
         </p>
       </section>
     </div>
     <p id="achievement-note">成就 <strong>0/9</strong></p>
+    <p id="lap-board-note">单圈榜加载中…</p>
     <div id="loading-status" role="status" aria-live="polite">
       <p id="loading-text">正在构建赛道…</p>
       <div class="loading-track"><div id="loading-bar"></div></div>
@@ -499,6 +509,7 @@ body.touch-device #drift-banner { bottom: 165px; }
       <div class="result-stat"><span>最高连招</span><strong id="result-best-combo">x1</strong></div>
     </div>
     <p id="record-message"></p>
+    <p id="board-message" style="color: var(--cyan); font-size: 13px;"></p>
     <div id="achievement-unlocked" hidden></div>
     <div id="leaderboard" class="leaderboard"></div>
     <div id="championship-results" hidden>
@@ -530,6 +541,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     world: byId("world"), menu: byId("menu-screen"), start: byId("start-button"),
     laps: byId("lap-select"), track: byId("track-select"), difficulty: byId("difficulty-select"),
     car: byId("car-select"), paint: byId("paint-select"), weather: byId("weather-select"), weatherNote: byId("weather-note"), carNote: byId("car-note"),
+    time: byId("time-select"), timeNote: byId("time-note"),
     mode: byId("mode-select"),
     ghost: byId("ghost-select"), ghostNote: byId("ghost-note"),
     difficultyNote: byId("difficulty-note"), menuRecord: byId("menu-record"),
@@ -554,19 +566,22 @@ body.touch-device #drift-banner { bottom: 165px; }
     again: byId("again-button"), resultMenu: byId("result-menu-button"),
     error: byId("error-screen"), errorMessage: byId("error-message"),
     loading: byId("loading-status"), loadingText: byId("loading-text"), loadingBar: byId("loading-bar"),
-    achievementNote: byId("achievement-note"), achievementUnlocked: byId("achievement-unlocked")
+    achievementNote: byId("achievement-note"), achievementUnlocked: byId("achievement-unlocked"),
+    lapBoardNote: byId("lap-board-note"), boardMessage: byId("board-message")
   };
 
   const game = {
     phase: "menu", started: false, totalLaps: 3, difficulty: 1,
     raceTime: 0, countdown: 3, goTime: 0, position: 6, cameraMode: 0,
-    previousPhase: "racing", newRecord: false, toastTime: 0, muted: false,
+    previousPhase: "racing", newRecord: false, boardRank: 0, toastTime: 0, muted: false,
     mode: "single", champRound: 0, champPoints: 0, champScoredRound: 0,
     champStandings: [], champLaps: 3, champDifficulty: 1,
     driftScore: 0, driftCombo: 1, bestCombo: 1,
-    driftSegment: 0, driftDuration: 0, driftIdle: 0, driftInterrupted: false
+    driftSegment: 0, driftDuration: 0, driftIdle: 0, driftInterrupted: false,
+    nitroGatesCollected: 0
   };
   let player = null;
+  let nitroGates = [];
   const rivals = [];
   let racers = [];
 
@@ -607,6 +622,10 @@ body.touch-device #drift-banner { bottom: 165px; }
         champRound: game.champRound,
         champPoints: game.champPoints,
         aiCount: rivals.length,
+        timeOfDay: currentTimeId,
+        background: scene && scene.background ? scene.background.getHex() : null,
+        fogDensityEffective: scene && scene.fog ? scene.fog.density : null,
+        starOpacity: starMaterial ? starMaterial.opacity : null,
         finished: !!(player && player.finished),
         sceneReady: sceneReady,
         loadingStep: loadingStep,
@@ -615,7 +634,12 @@ body.touch-device #drift-banner { bottom: 165px; }
         trackLengthKm: Math.round(trackLength) / 1000,
         achievements: Object.keys(achievementData.unlocked).length,
         achievementIds: Object.keys(achievementData.unlocked),
-        newAchievements: lastUnlockedAchievements.slice()
+        newAchievements: lastUnlockedAchievements.slice(),
+        nitroGatesTotal: nitroGates.length,
+        nitroGatesCollected: game.nitroGatesCollected,
+        nitroGateUs: nitroGates.map(function (g) { return g.u; }),
+        lapBoard: lapBoard.map(function (e) { return Math.round(e.time * 1000) / 1000; }),
+        boardRank: game.boardRank
       };
     }
   };
@@ -861,10 +885,34 @@ body.touch-device #drift-banner { bottom: 165px; }
       note: "浓雾：抓地略降，能见度明显降低，请提前判断弯道。"
     }
   };
+  const TIMES = {
+    midnight: {
+      name: "午夜", background: null, fogScale: 1,
+      ambientColor: 0x9db9ee, ambientIntensity: 1.65,
+      sunColor: 0xc4d8ff, sunIntensity: 2.1,
+      exposure: 1.25, starOpacity: .55,
+      note: "午夜：霓虹与星光相伴，仅调整视觉，不影响抓地。"
+    },
+    dusk: {
+      name: "黄昏", background: 0x341a3d, fogScale: .8,
+      ambientColor: 0xffb37a, ambientIntensity: 1.9,
+      sunColor: 0xff9a5c, sunIntensity: 2.6,
+      exposure: 1.35, starOpacity: .18,
+      note: "黄昏：晚霞映照，能见度更好、星光变淡，仅调整视觉，不影响抓地。"
+    },
+    dawn: {
+      name: "黎明", background: 0x27435f, fogScale: .7,
+      ambientColor: 0xbfe3ff, ambientIntensity: 2.3,
+      sunColor: 0xffe3b3, sunIntensity: 2.8,
+      exposure: 1.45, starOpacity: .05,
+      note: "黎明：晨光初现，能见度更好、星光更淡，仅调整视觉，不影响抓地。"
+    }
+  };
   const TRACK_STORAGE_KEY = "neon-drift-track-v2";
   const CAR_STORAGE_KEY = "neon-drift-car-v4";
   const PAINT_STORAGE_KEY = "neon-drift-paint-v4";
   const WEATHER_STORAGE_KEY = "neon-drift-weather-v5";
+  const TIME_STORAGE_KEY = "neon-drift-time-v10";
   const GHOST_STORAGE_PREFIX = "neon-drift-ghost-v6-";
   const GHOST_TOGGLE_KEY = "neon-drift-ghost-toggle-v6";
   const CAR_SPECS = {
@@ -928,6 +976,12 @@ body.touch-device #drift-banner { bottom: 165px; }
       return Object.prototype.hasOwnProperty.call(WEATHERS, saved) ? saved : "clear";
     } catch (error) { return "clear"; }
   })();
+  let currentTimeId = (function () {
+    try {
+      const saved = localStorage.getItem(TIME_STORAGE_KEY);
+      return Object.prototype.hasOwnProperty.call(TIMES, saved) ? saved : "midnight";
+    } catch (error) { return "midnight"; }
+  })();
   let ghostData = null;
   let ghostCar = null;
   let ghostRecording = [];
@@ -952,6 +1006,9 @@ body.touch-device #drift-banner { bottom: 165px; }
   let skidAccumulator = 0;
   let mapCache = null;
   let mapLayout = null;
+  let ambientLight = null;
+  let sunLight = null;
+  let starMaterial = null;
   const mapContext = ui.map.getContext("2d");
   const startLamps = [];
   const lampSprites = [];
@@ -990,6 +1047,70 @@ body.touch-device #drift-banner { bottom: 165px; }
   }
   function saveRecord(value) {
     try { localStorage.setItem(RECORD_KEY_PREFIX + currentTrackId, String(value)); } catch (error) {}
+  }
+  const LAP_BOARD_PREFIX = "neon-drift-lap-board-v12-";
+  let lapBoard = [];
+  let lapBoardTrack = null;
+
+  function loadLapBoard() {
+    lapBoard = [];
+    try {
+      const data = JSON.parse(localStorage.getItem(LAP_BOARD_PREFIX + currentTrackId));
+      if (Array.isArray(data)) {
+        lapBoard = data.filter(function (entry) {
+          return entry && Number.isFinite(entry.time) && entry.time > 0;
+        }).sort(function (a, b) { return a.time - b.time; }).slice(0, 5);
+      }
+    } catch (error) {}
+    lapBoardTrack = currentTrackId;
+    if (!lapBoard.length) {
+      const legacy = loadRecord();
+      if (Number.isFinite(legacy) && legacy > 0) {
+        lapBoard.push({ time: legacy, car: "历史纪录", weather: "", timeOfDay: "", date: null });
+        saveLapBoard();
+      }
+    }
+    return lapBoard;
+  }
+  function saveLapBoard() {
+    try { localStorage.setItem(LAP_BOARD_PREFIX + currentTrackId, JSON.stringify(lapBoard)); } catch (error) {}
+  }
+  function updateLapBoardUI() {
+    if (lapBoardTrack !== currentTrackId) loadLapBoard();
+    const title = "单圈榜（" + TRACKS[currentTrackId].name + "）";
+    if (!lapBoard.length) {
+      ui.lapBoardNote.textContent = title + "：暂无成绩，跑完一圈即可上榜";
+      return;
+    }
+    ui.lapBoardNote.textContent = title + "　" + lapBoard.map(function (entry, index) {
+      const parts = [(index + 1) + ". " + timeText(entry.time)];
+      if (entry.car) parts.push(entry.car);
+      const conditions = [entry.weather, entry.timeOfDay].filter(Boolean).join("/");
+      if (conditions) parts.push(conditions);
+      const date = Number.isFinite(entry.date) ? new Date(entry.date) : null;
+      if (date && Number.isFinite(date.getTime())) {
+        parts.push(String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0"));
+      }
+      return parts.join(" · ");
+    }).join("　");
+  }
+  function recordLapBoard(lapTime) {
+    if (lapBoardTrack !== currentTrackId) loadLapBoard();
+    if (!Number.isFinite(lapTime) || lapTime <= 0) return;
+    const entry = {
+      time: lapTime,
+      car: CAR_SPECS[currentCarId].name,
+      weather: WEATHERS[currentWeatherId].name,
+      timeOfDay: TIMES[currentTimeId].name,
+      date: Date.now()
+    };
+    lapBoard.push(entry);
+    lapBoard.sort(function (a, b) { return a.time - b.time; });
+    lapBoard = lapBoard.slice(0, 5);
+    const rank = lapBoard.indexOf(entry) + 1;
+    if (rank > 0 && (game.boardRank === 0 || rank < game.boardRank)) game.boardRank = rank;
+    saveLapBoard();
+    updateLapBoardUI();
   }
   function loadGhost() {
     try {
@@ -1118,14 +1239,37 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.weatherNote.textContent = weather.note;
   }
 
-  function applyWeather() {
+  function updateTimeUI() {
+    const time = TIMES[currentTimeId];
+    ui.time.value = currentTimeId;
+    ui.timeNote.textContent = time.note;
+  }
+
+  function applyAtmosphere() {
     const weather = WEATHERS[currentWeatherId];
-    if (!weather) return;
-    updateWeatherUI();
-    if (!scene) return;
-    scene.background = new THREE.Color(weather.background);
-    scene.fog = new THREE.FogExp2(weather.background, weather.fogDensity);
+    const time = TIMES[currentTimeId];
+    if (!weather || !time) return;
+    if (scene) {
+      const background = time.background !== null ? time.background : weather.background;
+      scene.background = new THREE.Color(background);
+      scene.fog = new THREE.FogExp2(background, weather.fogDensity * time.fogScale);
+    }
     if (rainParticles) rainParticles.visible = weather.rain;
+    if (ambientLight) {
+      ambientLight.color.setHex(time.ambientColor);
+      ambientLight.intensity = time.ambientIntensity;
+    }
+    if (sunLight) {
+      sunLight.color.setHex(time.sunColor);
+      sunLight.intensity = time.sunIntensity;
+    }
+    if (renderer) renderer.toneMappingExposure = time.exposure;
+    if (starMaterial) starMaterial.opacity = time.starOpacity;
+  }
+
+  function applyWeather() {
+    updateWeatherUI();
+    applyAtmosphere();
   }
 
   function applyPlayerPaint() {
@@ -1166,12 +1310,15 @@ body.touch-device #drift-banner { bottom: 165px; }
     scene.clear();
     rainParticles = null;
     ghostCar = null;
+    nitroGates = [];
+    starMaterial = null;
     scene.background = new THREE.Color(0x060a15);
     scene.fog = new THREE.FogExp2(0x060a15, 0.00165);
-    scene.add(new THREE.AmbientLight(0x9db9ee, 1.65));
-    const moon = new THREE.DirectionalLight(0xc4d8ff, 2.1);
-    moon.position.set(-150, 260, 90);
-    scene.add(moon);
+    ambientLight = new THREE.AmbientLight(0x9db9ee, 1.65);
+    scene.add(ambientLight);
+    sunLight = new THREE.DirectionalLight(0xc4d8ff, 2.1);
+    sunLight.position.set(-150, 260, 90);
+    scene.add(sunLight);
     rivals.length = 0;
     startLamps.length = 0;
     lampSprites.length = 0;
@@ -1215,6 +1362,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     record = loadRecord();
     updateTrackUI();
     ui.menuRecord.textContent = timeText(record);
+    updateLapBoardUI();
     fitMinimap();
     updateCamera(1, true);
     updateHUD();
@@ -1255,10 +1403,11 @@ body.touch-device #drift-banner { bottom: 165px; }
     camera = new THREE.PerspectiveCamera(64, 1, 0.12, 1600);
     camera.position.set(0, 60, 120);
     camera.lookAt(0, 0, 0);
-    scene.add(new THREE.AmbientLight(0x9db9ee, 1.65));
-    const moon = new THREE.DirectionalLight(0xc4d8ff, 2.1);
-    moon.position.set(-150, 260, 90);
-    scene.add(moon);
+    ambientLight = new THREE.AmbientLight(0x9db9ee, 1.65);
+    scene.add(ambientLight);
+    sunLight = new THREE.DirectionalLight(0xc4d8ff, 2.1);
+    sunLight.position.set(-150, 260, 90);
+    scene.add(sunLight);
 
     attachEvents();
     fitScreen();
@@ -1266,8 +1415,11 @@ body.touch-device #drift-banner { bottom: 165px; }
     ghostData = loadGhost();
     updateGhostUI();
     updateAchievementUI();
+    loadLapBoard();
+    updateLapBoardUI();
     updateCarUI();
     updateWeatherUI();
+    updateTimeUI();
     ui.menuRecord.textContent = timeText(record);
     ui.trackDescription.innerHTML = TRACKS[currentTrackId].detail + "<br>五位对手 · 实时名次";
     ui.mapTrack.textContent = TRACKS[currentTrackId].name;
@@ -1554,10 +1706,11 @@ body.touch-device #drift-banner { bottom: 165px; }
     }
     const starsGeometry = new THREE.BufferGeometry();
     starsGeometry.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    scene.add(new THREE.Points(starsGeometry, new THREE.PointsMaterial({
+    starMaterial = new THREE.PointsMaterial({
       color: 0xb8d6f7, size: 1.6, transparent: true, opacity: .55,
       fog: false, sizeAttenuation: true, depthWrite: false
-    })));
+    });
+    scene.add(new THREE.Points(starsGeometry, starMaterial));
   }
 
   function ribbonGeometry(left, right, height) {
@@ -1986,6 +2139,11 @@ body.touch-device #drift-banner { bottom: 165px; }
 
   function resetGrid() {
     resetGhostRecording();
+    game.nitroGatesCollected = 0;
+    for (const gate of nitroGates) {
+      gate.usedLap = -1;
+      gate.material.opacity = .9;
+    }
     ghostToast = "";
     if (ghostCar) ghostCar.visible = false;
     for (let i = 0; i < rivals.length; i++) {
@@ -2072,6 +2230,65 @@ body.touch-device #drift-banner { bottom: 165px; }
     skidMesh.count = 0;
     scene.add(skidMesh);
     buildRain();
+    buildNitroGates();
+  }
+
+  function buildNitroGates() {
+    const us = [0.06, 0.31, 0.56, 0.81];
+    const laterals = [3, -4, 4, -3];
+    const postGeometry = new THREE.BoxGeometry(.35, 5.2, .35);
+    const beamGeometry = new THREE.BoxGeometry(6.8, .4, .4);
+    const coreGeometry = new THREE.OctahedronGeometry(.9);
+    const ringGeometry = new THREE.RingGeometry(2.6, 3.4, 32);
+    for (let i = 0; i < us.length; i++) {
+      const u = us[i];
+      const p = sampleTrack(u);
+      const lateral = laterals[i];
+      const x = p.x + p.tz * lateral;
+      const z = p.z - p.tx * lateral;
+      const group = new THREE.Group();
+      group.position.set(x, 0, z);
+      group.rotation.y = p.yaw;
+      const material = new THREE.MeshBasicMaterial({ color: 0x53f5ff, transparent: true, opacity: .9 });
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(postGeometry, material);
+        post.position.set(side * 3.2, 2.6, 0);
+        group.add(post);
+      }
+      const beam = new THREE.Mesh(beamGeometry, material);
+      beam.position.y = 5.2;
+      group.add(beam);
+      const core = new THREE.Mesh(coreGeometry, material);
+      core.position.y = 2.6;
+      group.add(core);
+      const ring = new THREE.Mesh(ringGeometry, material);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = .05;
+      group.add(ring);
+      scene.add(group);
+      nitroGates.push({ u, x, z, group, core, material, usedLap: -1 });
+    }
+  }
+
+  function updateNitroGates(dt) {
+    for (const gate of nitroGates) {
+      gate.core.rotation.y += dt * 2.4;
+      gate.core.position.y = 2.6 + Math.sin(visualTime * 3 + gate.u * 20) * .25;
+      if (player && gate.usedLap !== -1 && gate.usedLap !== player.laps) {
+        gate.material.opacity = .9;
+      }
+      if (game.phase !== "racing" || !player || gate.usedLap === player.laps) continue;
+      const dx = player.x - gate.x;
+      const dz = player.z - gate.z;
+      if (dx * dx + dz * dz >= 4.2 * 4.2) continue;
+      gate.usedLap = player.laps;
+      gate.material.opacity = .18;
+      player.nitro = Math.min(100, player.nitro + 35);
+      game.nitroGatesCollected++;
+      showToast("氮气补给 +35 · 本场已收集 " + game.nitroGatesCollected + " 次");
+      playTone(880, .14, .12, 0);
+      playTone(1320, .18, .1, .08);
+    }
   }
 
   function buildRain() {
@@ -2243,10 +2460,13 @@ body.touch-device #drift-banner { bottom: 165px; }
     game.phase = "countdown";
     game.started = true;
     game.newRecord = false;
+    game.boardRank = 0;
     game.toastTime = 0;
     ui.toast.hidden = true;
     if (currentWeatherId === "rain") showToast("雨夜 · 路面湿滑，抓地下降");
     else if (currentWeatherId === "fog") showToast("浓雾 · 能见度低，注意弯道");
+    else if (currentTimeId === "dusk") showToast("黄昏 · 晚霞赛段，星光渐淡");
+    else if (currentTimeId === "dawn") showToast("黎明 · 晨光赛段，星光渐隐");
     resetGrid();
     resetRaceDrift();
     watchDriftHits();
@@ -2295,6 +2515,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.countdown.hidden = true;
     ui.toast.hidden = true;
     ui.menuRecord.textContent = timeText(record);
+    updateLapBoardUI();
     updateCamera(1, true);
   }
 
@@ -2581,6 +2802,7 @@ body.touch-device #drift-banner { bottom: 165px; }
             game.newRecord = true;
           }
           settleGhostLap(actor);
+          recordLapBoard(actor.lastLap);
           playLapSound();
           if (actor.laps < game.totalLaps) {
             const prefix = actor.laps === game.totalLaps - 1 ? "最后一圈" : "第 " + (actor.laps + 1) + " 圈";
@@ -2652,6 +2874,10 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.recordMessage.textContent = game.newRecord ?
       "刷新本机最快单圈！纪录已自动保存。" :
       "完成 " + game.totalLaps + " 圈 · 本机纪录 " + timeText(record);
+    ui.boardMessage.textContent = game.boardRank > 0 ?
+      "本场最佳单圈已登上单圈榜第 " + game.boardRank + " 名（" + TRACKS[currentTrackId].name + "）" :
+      "本场单圈未进入单圈榜前五";
+    updateLapBoardUI();
     ui.leaderboard.replaceChildren();
     order.forEach(function (actor, index) {
       const row = document.createElement("div");
@@ -2854,6 +3080,12 @@ body.touch-device #drift-banner { bottom: 165px; }
     const m = mapLayout;
     ctx.clearRect(0, 0, m.width, m.height);
     ctx.drawImage(mapCache, 0, 0, m.width, m.height);
+    for (const gate of nitroGates) {
+      ctx.beginPath();
+      ctx.arc(m.x + gate.x * m.scale, m.y + gate.z * m.scale, 2.6, 0, TAU);
+      ctx.fillStyle = (gate.usedLap === -1 || gate.usedLap !== player.laps) ? "#53f5ff" : "rgba(130, 145, 160, .4)";
+      ctx.fill();
+    }
     for (const actor of rivals) {
       const x = m.x + actor.x * m.scale;
       const y = m.y + actor.z * m.scale;
@@ -3068,6 +3300,16 @@ body.touch-device #drift-banner { bottom: 165px; }
       try { localStorage.setItem(WEATHER_STORAGE_KEY, currentWeatherId); } catch (error) {}
       applyWeather();
     });
+    ui.time.addEventListener("change", function () {
+      if (game.phase !== "menu" || !Object.prototype.hasOwnProperty.call(TIMES, ui.time.value)) {
+        updateTimeUI();
+        return;
+      }
+      currentTimeId = ui.time.value;
+      try { localStorage.setItem(TIME_STORAGE_KEY, currentTimeId); } catch (error) {}
+      updateTimeUI();
+      applyAtmosphere();
+    });
     ui.car.addEventListener("change", function () {
       if (game.phase !== "menu" || !Object.prototype.hasOwnProperty.call(CAR_SPECS, ui.car.value)) {
         updateCarUI();
@@ -3248,6 +3490,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     for (const actor of racers) updateCarVisual(actor, motionDt);
     updateEffects(paused ? 0 : dt);
     updateGateLights();
+    updateNitroGates(paused ? 0 : dt);
 
     for (const sprite of lampSprites) {
       const size = 4 + Math.sin(visualTime * 1.7 + sprite.userData.phase) * .15;
