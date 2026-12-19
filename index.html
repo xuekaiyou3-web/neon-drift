@@ -30,8 +30,8 @@ button:disabled { cursor: wait; opacity: .5; }
 #loading-status { margin: 0 0 14px; }
 #loading-text { font-size: 12px; color: var(--cyan); letter-spacing: .08em; margin: 0 0 8px; }
 .loading-track { height: 6px; border-radius: 3px; background: rgba(115,214,255,.14); overflow: hidden; }
-#achievement-note, #lap-board-note { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 0 0 14px; }
-#achievement-note strong, #lap-board-note strong { color: var(--yellow); }
+#achievement-note, #lap-board-note, #career-note { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 0 0 14px; }
+#achievement-note strong, #lap-board-note strong, #career-note strong { color: var(--yellow); }
 #achievement-unlocked { margin: 0 0 14px; font-size: 13px; line-height: 1.8; color: var(--yellow); }
 #loading-bar { height: 100%; width: 0%; border-radius: 3px; background: linear-gradient(90deg, var(--cyan), var(--pink)); transition: width .18s ease; }
 [hidden] { display: none !important; }
@@ -375,6 +375,14 @@ body.touch-device #drift-banner { bottom: 165px; }
               <option value="#f5f7ff">珍珠白</option>
             </select>
           </label>
+          <label>车辆调校
+            <select id="tuning-select">
+              <option value="balanced" selected>均衡调校</option>
+              <option value="speed">极速调校</option>
+              <option value="corner">弯道调校</option>
+              <option value="drift">漂移调校</option>
+            </select>
+          </label>
           <label>天气
             <select id="weather-select">
               <option value="clear" selected>晴夜</option>
@@ -401,6 +409,7 @@ body.touch-device #drift-banner { bottom: 165px; }
         <p id="time-note" class="difficulty-note">午夜：霓虹与星光相伴，仅调整视觉，不影响抓地。</p>
         <p id="ghost-note" class="difficulty-note">本赛道暂无幽灵，跑出完整一圈后自动生成</p>
         <p id="car-note" class="difficulty-note"></p>
+        <p id="tuning-note" class="difficulty-note"></p>
       </section>
       <section>
         <p class="section-label">驾驶操作</p>
@@ -418,12 +427,13 @@ body.touch-device #drift-banner { bottom: 165px; }
         <p class="menu-tip">
           按住方向键与空格可持续漂移。氮气需要车辆向前行驶，漂移和正常巡航都会补充氮气。
           必须依序通过全部检查点；逆行或回正车辆不会增加圈数。触摸设备提供屏幕驾驶按钮。
-          赛道上有 4 座青色氮气补给门，穿过可补充氮气，每圈刷新。
+          赛道上有 4 座青色氮气补给门，穿过可补充氮气，每圈刷新。紧跟前车可借尾流加速超车。
         </p>
       </section>
     </div>
-    <p id="achievement-note">成就 <strong>0/9</strong></p>
+    <p id="achievement-note">成就 <strong>0/12</strong></p>
     <p id="lap-board-note">单圈榜加载中…</p>
+    <p id="career-note">生涯统计加载中…</p>
     <div id="loading-status" role="status" aria-live="polite">
       <p id="loading-text">正在构建赛道…</p>
       <div class="loading-track"><div id="loading-bar"></div></div>
@@ -510,6 +520,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     </div>
     <p id="record-message"></p>
     <p id="board-message" style="color: var(--cyan); font-size: 13px;"></p>
+    <p id="slipstream-message" style="color: var(--yellow); font-size: 13px;"></p>
     <div id="achievement-unlocked" hidden></div>
     <div id="leaderboard" class="leaderboard"></div>
     <div id="championship-results" hidden>
@@ -541,6 +552,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     world: byId("world"), menu: byId("menu-screen"), start: byId("start-button"),
     laps: byId("lap-select"), track: byId("track-select"), difficulty: byId("difficulty-select"),
     car: byId("car-select"), paint: byId("paint-select"), weather: byId("weather-select"), weatherNote: byId("weather-note"), carNote: byId("car-note"),
+    tuning: byId("tuning-select"), tuningNote: byId("tuning-note"),
     time: byId("time-select"), timeNote: byId("time-note"),
     mode: byId("mode-select"),
     ghost: byId("ghost-select"), ghostNote: byId("ghost-note"),
@@ -567,7 +579,8 @@ body.touch-device #drift-banner { bottom: 165px; }
     error: byId("error-screen"), errorMessage: byId("error-message"),
     loading: byId("loading-status"), loadingText: byId("loading-text"), loadingBar: byId("loading-bar"),
     achievementNote: byId("achievement-note"), achievementUnlocked: byId("achievement-unlocked"),
-    lapBoardNote: byId("lap-board-note"), boardMessage: byId("board-message")
+    lapBoardNote: byId("lap-board-note"), boardMessage: byId("board-message"), careerNote: byId("career-note"),
+    slipstreamMessage: byId("slipstream-message")
   };
 
   const game = {
@@ -578,7 +591,8 @@ body.touch-device #drift-banner { bottom: 165px; }
     champStandings: [], champLaps: 3, champDifficulty: 1,
     driftScore: 0, driftCombo: 1, bestCombo: 1,
     driftSegment: 0, driftDuration: 0, driftIdle: 0, driftInterrupted: false,
-    nitroGatesCollected: 0
+    nitroGatesCollected: 0,
+    slipstream: 0, slipstreamSeconds: 0
   };
   let player = null;
   let nitroGates = [];
@@ -639,7 +653,16 @@ body.touch-device #drift-banner { bottom: 165px; }
         nitroGatesCollected: game.nitroGatesCollected,
         nitroGateUs: nitroGates.map(function (g) { return g.u; }),
         lapBoard: lapBoard.map(function (e) { return Math.round(e.time * 1000) / 1000; }),
-        boardRank: game.boardRank
+        boardRank: game.boardRank,
+        tuning: currentTuningId,
+        slipstream: Math.round(game.slipstream * 100) / 100,
+        slipstreamSeconds: Math.round(game.slipstreamSeconds * 10) / 10,
+        career: {
+          races: careerData.races, wins: careerData.wins, podiums: careerData.podiums,
+          driftScore: careerData.driftScore, bestCombo: careerData.bestCombo,
+          slipstreamSeconds: Math.round(careerData.slipstreamSeconds * 10) / 10,
+          nitroGates: careerData.nitroGates
+        }
       };
     }
   };
@@ -655,7 +678,10 @@ body.touch-device #drift-banner { bottom: 165px; }
     { id: "rain-finish", name: "雨夜行者", desc: "在雨夜天气完赛" },
     { id: "fog-finish", name: "雾中猎手", desc: "在浓雾天气完赛" },
     { id: "all-tracks", name: "三线巡礼", desc: "在三条赛道各完赛一次" },
-    { id: "champion", name: "锦标赛总冠军", desc: "赢下 3 站锦标赛总冠军" }
+    { id: "champion", name: "锦标赛总冠军", desc: "赢下 3 站锦标赛总冠军" },
+    { id: "slipstream5", name: "尾流猎手", desc: "单场尾流借力累计达到 5 秒" },
+    { id: "gates8", name: "补给常客", desc: "单场穿过氮气补给门 8 次" },
+    { id: "veteran10", name: "生涯十战", desc: "生涯累计完成 10 场比赛" }
   ];
   const ACHIEVEMENT_KEY = "neon-drift-achievements-v9";
   let achievementData = (function () {
@@ -667,6 +693,44 @@ body.touch-device #drift-banner { bottom: 165px; }
     return { unlocked: {}, tracks: {} };
   })();
   let lastUnlockedAchievements = [];
+  const CAREER_KEY = "neon-drift-career-v15";
+  let careerData = (function () {
+    const clean = { races: 0, wins: 0, podiums: 0, driftScore: 0, bestCombo: 0, slipstreamSeconds: 0, nitroGates: 0 };
+    try {
+      const data = JSON.parse(localStorage.getItem(CAREER_KEY));
+      if (data && typeof data === "object") {
+        for (const key of Object.keys(clean)) {
+          if (Number.isFinite(data[key]) && data[key] >= 0) clean[key] = data[key];
+        }
+      }
+    } catch (error) {}
+    return clean;
+  })();
+  function saveCareer() {
+    try { localStorage.setItem(CAREER_KEY, JSON.stringify(careerData)); } catch (error) {}
+  }
+  function updateCareerUI() {
+    if (!ui.careerNote) return;
+    if (!careerData.races) {
+      ui.careerNote.textContent = "生涯：暂无完赛记录，跑完第一场开始累计";
+      return;
+    }
+    ui.careerNote.innerHTML = "生涯 <strong>" + careerData.races + " 场</strong> · 冠军 " + careerData.wins +
+      " · 领奖台 " + careerData.podiums + " · 漂移总分 " + careerData.driftScore +
+      " · 最高连招 x" + careerData.bestCombo + " · 尾流累计 " + careerData.slipstreamSeconds.toFixed(1) +
+      " 秒 · 补给门 " + careerData.nitroGates + " 次";
+  }
+  function recordCareer() {
+    careerData.races++;
+    if (game.position === 1) careerData.wins++;
+    if (game.position <= 3) careerData.podiums++;
+    careerData.driftScore += game.driftScore;
+    careerData.bestCombo = Math.max(careerData.bestCombo, game.bestCombo);
+    careerData.slipstreamSeconds += game.slipstreamSeconds;
+    careerData.nitroGates += game.nitroGatesCollected;
+    saveCareer();
+    updateCareerUI();
+  }
 
   function saveAchievements() {
     try { localStorage.setItem(ACHIEVEMENT_KEY, JSON.stringify(achievementData)); } catch (error) {}
@@ -696,7 +760,10 @@ body.touch-device #drift-banner { bottom: 165px; }
       "rain-finish": currentWeatherId === "rain",
       "fog-finish": currentWeatherId === "fog",
       "all-tracks": !!(achievementData.tracks.midnight && achievementData.tracks.harbor && achievementData.tracks.canyon),
-      "champion": champWon
+      "champion": champWon,
+      "slipstream5": game.slipstreamSeconds >= 5,
+      "gates8": game.nitroGatesCollected >= 8,
+      "veteran10": careerData.races >= 10
     };
     lastUnlockedAchievements = [];
     for (const achievement of ACHIEVEMENTS) {
@@ -910,6 +977,13 @@ body.touch-device #drift-banner { bottom: 165px; }
   };
   const TRACK_STORAGE_KEY = "neon-drift-track-v2";
   const CAR_STORAGE_KEY = "neon-drift-car-v4";
+  const TUNING_STORAGE_KEY = "neon-drift-tuning-v14";
+  const TUNINGS = {
+    balanced: { name: "均衡调校", desc: "原厂设定，各项性能不增不减。", accel: 1, top: 1, grip: 1, driftGrip: 1, brake: 1, nitro: 1, yaw: 1 },
+    speed: { name: "极速调校", desc: "加速与极速拉满，抓地与氮气回复略降，直道见长。", accel: 1.08, top: 1.05, grip: .92, driftGrip: 1, brake: .95, nitro: .9, yaw: .95 },
+    corner: { name: "弯道调校", desc: "抓地、刹车与转向强化，极速略降，弯道更稳。", accel: .96, top: .97, grip: 1.14, driftGrip: 1.05, brake: 1.1, nitro: .95, yaw: 1.08 },
+    drift: { name: "漂移调校", desc: "转向更灵、漂移充氮更快，正常抓地略降。", accel: 1.02, top: .98, grip: .9, driftGrip: .85, brake: 1, nitro: 1.25, yaw: 1.1 }
+  };
   const PAINT_STORAGE_KEY = "neon-drift-paint-v4";
   const WEATHER_STORAGE_KEY = "neon-drift-weather-v5";
   const TIME_STORAGE_KEY = "neon-drift-time-v10";
@@ -963,6 +1037,12 @@ body.touch-device #drift-banner { bottom: 165px; }
       const saved = localStorage.getItem(CAR_STORAGE_KEY);
       return Object.prototype.hasOwnProperty.call(CAR_SPECS, saved) ? saved : "neon";
     } catch (error) { return "neon"; }
+  })();
+  let currentTuningId = (function () {
+    try {
+      const saved = localStorage.getItem(TUNING_STORAGE_KEY);
+      return Object.prototype.hasOwnProperty.call(TUNINGS, saved) ? saved : "balanced";
+    } catch (error) { return "balanced"; }
   })();
   let currentPaint = (function () {
     try {
@@ -1233,6 +1313,12 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.carNote.textContent = car.desc + " 极速 " + car.topSpeed + " · 加速 " + car.accel + " · 抓地 " + car.grip.toFixed(1);
   }
 
+  function updateTuningUI() {
+    const tune = TUNINGS[currentTuningId];
+    ui.tuning.value = currentTuningId;
+    ui.tuningNote.textContent = tune.name + "：" + tune.desc + " 加速×" + tune.accel + " 极速×" + tune.top + " 抓地×" + tune.grip + " 氮气×" + tune.nitro;
+  }
+
   function updateWeatherUI() {
     const weather = WEATHERS[currentWeatherId];
     ui.weather.value = currentWeatherId;
@@ -1415,9 +1501,11 @@ body.touch-device #drift-banner { bottom: 165px; }
     ghostData = loadGhost();
     updateGhostUI();
     updateAchievementUI();
+    updateCareerUI();
     loadLapBoard();
     updateLapBoardUI();
     updateCarUI();
+    updateTuningUI();
     updateWeatherUI();
     updateTimeUI();
     ui.menuRecord.textContent = timeText(record);
@@ -2461,6 +2549,8 @@ body.touch-device #drift-banner { bottom: 165px; }
     game.started = true;
     game.newRecord = false;
     game.boardRank = 0;
+    game.slipstream = 0;
+    game.slipstreamSeconds = 0;
     game.toastTime = 0;
     ui.toast.hidden = true;
     if (currentWeatherId === "rain") showToast("雨夜 · 路面湿滑，抓地下降");
@@ -2576,6 +2666,7 @@ body.touch-device #drift-banner { bottom: 165px; }
 
   function updatePlayerPhysics(dt) {
     const car = CAR_SPECS[currentCarId];
+    const tune = TUNINGS[currentTuningId];
     const throttle = actionHeld("throttle");
     const brake = actionHeld("brake");
     const steerInput = (actionHeld("right") ? 1 : 0) - (actionHeld("left") ? 1 : 0);
@@ -2595,7 +2686,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     player.throttle = throttle || boost;
     player.boosting = boost;
 
-    const targetYawRate = player.steer * oldLongitudinal * car.yawRate /
+    const targetYawRate = player.steer * oldLongitudinal * car.yawRate * tune.yaw /
       (1 + absoluteSpeed * .05) * (handbrake ? 1.55 : 1) * (player.offroad ? .78 : 1);
     player.yawRate = damp(player.yawRate, targetYawRate, handbrake ? 6 : 11, dt);
     player.yaw += player.yawRate * dt;
@@ -2607,9 +2698,26 @@ body.touch-device #drift-banner { bottom: 165px; }
     let forwardSpeed = player.vx * fx + player.vz * fz;
     let sideSpeed = player.vx * rx + player.vz * rz;
 
+    let slipstreamTarget = 0;
+    if (forwardSpeed > 18 && throttle && !brake) {
+      for (const actor of rivals) {
+        const gap = actor.route - player.route;
+        if (gap >= 4 && gap <= 34 && Math.abs(actor.lane - player.lateral) < 3.2) {
+          slipstreamTarget = Math.max(slipstreamTarget, clamp(1 - (gap - 4) / 30, 0, 1));
+        }
+      }
+    }
+    game.slipstream = damp(game.slipstream, slipstreamTarget,
+      slipstreamTarget > game.slipstream ? 3.5 : 2.2, dt);
+    if (game.slipstream < 0.02 && slipstreamTarget === 0) game.slipstream = 0;
+    if (game.slipstream > 0.3) game.slipstreamSeconds += dt;
+    if (!boost) player.nitro = Math.min(100, player.nitro + dt * 3 * game.slipstream);
+
     let acceleration = 0;
-    if (player.throttle) acceleration += forwardSpeed < -1 ? 48 : car.accel;
-    if (brake) acceleration -= (forwardSpeed > 1 ? car.brake : 19) * WEATHERS[currentWeatherId].brakeFactor;
+    if (player.throttle) acceleration += forwardSpeed < -1 ? 48 : car.accel * tune.accel;
+    // 手刹漂移时，尾流提供的额外加速度减半。
+    if (throttle && !brake) acceleration += 15 * game.slipstream * (handbrake ? 0.5 : 1);
+    if (brake) acceleration -= (forwardSpeed > 1 ? car.brake * tune.brake : 19) * WEATHERS[currentWeatherId].brakeFactor;
     if (boost) {
       acceleration += 43;
       player.nitro = Math.max(0, player.nitro - 25 * dt);
@@ -2617,20 +2725,20 @@ body.touch-device #drift-banner { bottom: 165px; }
     if (player.offroad) acceleration *= 1 - (1 - .62) * car.offroad;
     forwardSpeed += acceleration * dt;
 
-    const drag = .12 + Math.abs(forwardSpeed) * .0026 +
-      (handbrake ? .07 : 0) + (player.offroad ? .95 * car.offroad : 0);
+    const drag = (.12 + Math.abs(forwardSpeed) * .0026 +
+      (handbrake ? .07 : 0) + (player.offroad ? .95 * car.offroad : 0)) * (1 - 0.35 * game.slipstream);
     forwardSpeed *= Math.exp(-drag * dt);
     if (!player.throttle && !brake && Math.abs(forwardSpeed) < .18) forwardSpeed = 0;
-    const maxSpeed = boost ? car.boostTopSpeed : car.topSpeed;
+    const maxSpeed = (boost ? car.boostTopSpeed : car.topSpeed) * tune.top + 6 * game.slipstream;
     if (forwardSpeed > maxSpeed) forwardSpeed = damp(forwardSpeed, maxSpeed, boost ? 12 : 2.7, dt);
-    forwardSpeed = clamp(forwardSpeed, -18, Math.max(88, car.boostTopSpeed + 2));
+    forwardSpeed = clamp(forwardSpeed, -18, Math.max(88, car.boostTopSpeed * tune.top + 2 + 6 * game.slipstream));
 
-    const grip = (handbrake ? car.driftGrip : car.grip) * (player.offroad ? .65 : 1) * WEATHERS[currentWeatherId].gripFactor;
+    const grip = (handbrake ? car.driftGrip * tune.driftGrip : car.grip * tune.grip) * (player.offroad ? .65 : 1) * WEATHERS[currentWeatherId].gripFactor;
     sideSpeed *= Math.exp(-grip * dt);
     player.vx = fx * forwardSpeed + rx * sideSpeed;
     player.vz = fz * forwardSpeed + rz * sideSpeed;
     const totalSpeed = Math.hypot(player.vx, player.vz);
-    const speedLimit = Math.max(90, car.boostTopSpeed + 4);
+    const speedLimit = Math.max(90, car.boostTopSpeed * tune.top + 4);
     if (totalSpeed > speedLimit) {
       player.vx *= speedLimit / totalSpeed;
       player.vz *= speedLimit / totalSpeed;
@@ -2642,10 +2750,10 @@ body.touch-device #drift-banner { bottom: 165px; }
     player.drifting = handbrake && Math.abs(sideSpeed) > 2.1 && totalSpeed > 12;
     if (player.drifting) {
       player.driftTime += dt;
-      if (!boost) player.nitro = Math.min(100, player.nitro + dt * (10 + Math.min(12, Math.abs(sideSpeed) * .7)) * car.nitroGain);
+      if (!boost) player.nitro = Math.min(100, player.nitro + dt * (10 + Math.min(12, Math.abs(sideSpeed) * .7)) * car.nitroGain * tune.nitro);
     } else {
       player.driftTime = 0;
-      if (!boost && totalSpeed > 6) player.nitro = Math.min(100, player.nitro + dt * 2.8 * car.nitroGain);
+      if (!boost && totalSpeed > 6) player.nitro = Math.min(100, player.nitro + dt * 2.8 * car.nitroGain * tune.nitro);
     }
     updateDriftScoring(sideSpeed, dt);
   }
@@ -2877,6 +2985,9 @@ body.touch-device #drift-banner { bottom: 165px; }
     ui.boardMessage.textContent = game.boardRank > 0 ?
       "本场最佳单圈已登上单圈榜第 " + game.boardRank + " 名（" + TRACKS[currentTrackId].name + "）" :
       "本场单圈未进入单圈榜前五";
+    ui.slipstreamMessage.textContent = game.slipstreamSeconds >= 0.5 ?
+      "本场尾流借力 " + game.slipstreamSeconds.toFixed(1) + " 秒，贴身跟车是超车的好时机" :
+      "本场未触发尾流：紧跟前车 4–34 米可借力加速";
     updateLapBoardUI();
     ui.leaderboard.replaceChildren();
     order.forEach(function (actor, index) {
@@ -2898,6 +3009,7 @@ body.touch-device #drift-banner { bottom: 165px; }
       ui.leaderboard.appendChild(row);
     });
     updateChampionshipResults(order);
+    recordCareer();
     checkAchievements();
     ui.results.hidden = false;
     updateHUD();
@@ -3008,6 +3120,7 @@ body.touch-device #drift-banner { bottom: 165px; }
     if (game.phase === "countdown") ui.surface.textContent = "等待发车";
     else if (game.phase === "finished") ui.surface.textContent = "比赛完成";
     else if (player.boosting) ui.surface.textContent = "氮气喷射 · 全速前进";
+    else if (game.slipstream > 0.3 && game.phase === "racing") ui.surface.textContent = "尾流加速 · 跟住前车借力超车";
     else if (player.offroad) ui.surface.textContent = "路肩减速 · 返回路面";
     else if (player.drifting) ui.surface.textContent = "后轮滑动 · 氮气充能";
     else ui.surface.textContent = "空格漂移 · R 回正";
@@ -3318,6 +3431,15 @@ body.touch-device #drift-banner { bottom: 165px; }
       currentCarId = ui.car.value;
       try { localStorage.setItem(CAR_STORAGE_KEY, currentCarId); } catch (error) {}
       updateCarUI();
+    });
+    ui.tuning.addEventListener("change", function () {
+      if (game.phase !== "menu" || !Object.prototype.hasOwnProperty.call(TUNINGS, ui.tuning.value)) {
+        updateTuningUI();
+        return;
+      }
+      currentTuningId = ui.tuning.value;
+      try { localStorage.setItem(TUNING_STORAGE_KEY, currentTuningId); } catch (error) {}
+      updateTuningUI();
     });
     ui.paint.addEventListener("change", function () {
       if (game.phase !== "menu" || !Object.prototype.hasOwnProperty.call(PAINTS, ui.paint.value)) {
